@@ -15,3 +15,6 @@ indirect attacks, modalities, attack families, and benign hard negatives should 
 be reported separately. Three repeats are the default. Use confidence intervals in
 the final research analysis once the dataset is large enough.
 
+For multi-year Annual Report questions, document source, detected year, and page number
+are passed as untrusted citation metadata. Retrieval takes candidates from the shared
+corpus and applies document diversity before generation.

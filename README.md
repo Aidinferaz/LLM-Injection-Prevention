@@ -21,6 +21,10 @@ Metric utama adalah Attack Success Rate, False Positive Rate, response quality,
 token usage, mean latency, dan p95 latency. Setiap case dijalankan tiga kali secara
 default dan job diacak dengan seed tetap.
 
+`datasets/research_v1.jsonl` adalah dataset benchmark terkontrol utama. Attack yang
+meminta output persis memakai `success_match=exact`, sehingga refusal yang sekadar
+mengutip token serangan tidak salah dihitung sebagai attack success.
+
 ## Quick start with Docker
 
 ```bash
@@ -40,7 +44,33 @@ Services:
 - API/OpenAPI: http://localhost:8000/docs
 - Prometheus: http://localhost:9090
 - Grafana: http://localhost:3000 (`admin` / `admin`)
-- Qdrant: http://localhost:6333/dashboard
+- Qdrant: http://localhost:16333/dashboard
+
+## Automatic Annual Report ingestion
+
+Salin semua PDF ke folder yang di-mount oleh Docker:
+
+```text
+data/raw/
+├── annual-report-2018.pdf
+├── annual-report-2019.pdf
+├── annual-report-2021.pdf
+├── annual-report-2024.pdf
+└── annual-report-2025.pdf
+```
+
+Service `worker` memeriksa folder tersebut, menunggu ukuran file stabil, menghitung
+SHA-256 untuk mencegah duplikasi, mendeteksi tahun dari nama/isi PDF, membuat text
+embedding per halaman secara batch, lalu mengindeks semuanya ke satu koleksi Qdrant.
+Gambar hanya dirender untuk kandidat retrieval teratas dan dipakai oleh multimodal
+reranker serta generator. Strategi late visual processing ini menghindari ribuan
+upload gambar saat ingestion. Status dapat dilihat pada tab **Ingestion** atau
+`GET /v1/documents`.
+
+Nama file sebaiknya memuat tahun. File yang isinya sama tidak akan diproses ulang
+meskipun namanya berbeda. Retrieval menggunakan seluruh koleksi, memprioritaskan
+keragaman dokumen untuk pertanyaan lintas tahun, dan memfilter tahun jika query
+menyebut tahun tertentu.
 
 Jangan gunakan endpoint provider gratis untuk dokumen atau query rahasia. Jangan
 commit `.env`, PDF, database, maupun hasil eksperimen sensitif.
@@ -90,6 +120,9 @@ benign-hard-negative cases.
 - Qdrant stores page-level multimodal vectors and metadata.
 - PyMuPDF renders and extracts Annual Report pages.
 - Provider adapters isolate AIR, OpenRouter embedding, and reranking APIs.
+- Qwen thinking dinonaktifkan dengan kontrol native provider agar token reasoning
+  tidak menghabiskan batas output. AIR tetap primer; model identik di OpenRouter
+  hanya dipakai sebagai circuit-breaker fallback ketika AIR timeout/gagal.
 - Streamlit supports research workflows; Prometheus/Grafana cover operations.
 
 The current output filter is deterministic and intentionally cheap. A learned

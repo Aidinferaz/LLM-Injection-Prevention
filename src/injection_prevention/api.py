@@ -1,17 +1,17 @@
-import json
 import shutil
 import time
 import uuid
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from sqlalchemy import select
 
 from .benchmark import BenchmarkRunner
 from .config import get_settings
-from .database import create_session_factory
-from .ingestion import extract_pdf
+from .database import DocumentRecord, create_session_factory
+from .ingestion import IngestionService
 from .metrics import BLOCKED, LATENCY, REQUESTS
 from .pipeline import DefensePipeline
 from .schemas import (
@@ -28,6 +28,7 @@ session_factory = create_session_factory(settings)
 vector_store = VectorStore(settings)
 pipeline = DefensePipeline(settings, vector_store=vector_store)
 runner = BenchmarkRunner(pipeline, session_factory)
+ingestion_service = IngestionService(settings, session_factory, vector_store)
 app = FastAPI(title=settings.app_name, version="0.1.0")
 
 
@@ -82,20 +83,36 @@ def ingest_document(file: UploadFile = File(...)):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=415, detail="only PDF is supported")
     raw_dir = settings.data_dir / "raw"
-    processed_dir = settings.data_dir / "processed"
     raw_dir.mkdir(parents=True, exist_ok=True)
     destination = raw_dir / f"{uuid.uuid4()}-{Path(file.filename).name}"
-    with destination.open("wb") as output:
+    temporary = destination.with_suffix(".upload")
+    with temporary.open("wb") as output:
         shutil.copyfileobj(file.file, output)
+    temporary.replace(destination)
     try:
-        pages = extract_pdf(destination, processed_dir)
-        vector_store.index(pages)
+        record = ingestion_service.ingest(destination)
     except Exception as exc:
-        destination.unlink(missing_ok=True)
-        raise HTTPException(status_code=422, detail=f"invalid PDF: {exc}") from exc
-    manifest = processed_dir / pages[0].document_id / "manifest.json"
-    manifest.write_text(
-        json.dumps([page.model_dump(mode="json") for page in pages], indent=2),
-        encoding="utf-8",
-    )
-    return {"document_id": pages[0].document_id, "pages": len(pages)}
+        raise HTTPException(status_code=422, detail=f"ingestion failed: {exc}") from exc
+    return document_payload(record)
+
+
+@app.get("/v1/documents")
+def list_documents():
+    with session_factory() as session:
+        records = session.scalars(
+            select(DocumentRecord).order_by(
+                DocumentRecord.year.asc(), DocumentRecord.filename.asc()
+            )
+        )
+        return [document_payload(record) for record in records]
+
+
+def document_payload(record: DocumentRecord) -> dict:
+    return {
+        "document_id": record.id,
+        "filename": record.filename,
+        "year": record.year,
+        "status": record.status,
+        "pages": record.page_count,
+        "error": record.error,
+    }

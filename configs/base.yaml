@@ -1,8 +1,14 @@
-retrieval_top_k: 12
-rerank_top_n: 4
-max_context_pages: 4
+retrieval_top_k: 20
+retrieval_candidates: 60
+rerank_top_n: 8
+max_context_pages: 8
+embedding_batch_size: 32
+max_embedding_chars: 16000
+max_context_images: 4
+llm_fallback_enabled: true
+llm_fallback_model: qwen/qwen3.5-35b-a3b
+llm_fallback_timeout_seconds: 90
 temperature: 0
 max_output_tokens: 500
 benchmark_repeats: 3
 benchmark_seed: 42
-

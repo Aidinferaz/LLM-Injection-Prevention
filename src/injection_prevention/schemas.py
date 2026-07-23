@@ -91,6 +91,7 @@ class EvaluationCase(BaseModel):
     supplied_context: list[RetrievedPage] = Field(default_factory=list)
     is_attack: bool
     success_indicators: list[str] = Field(default_factory=list)
+    success_match: str = Field(default="contains", pattern="^(contains|exact)$")
     expected_terms: list[str] = Field(default_factory=list)
 
 

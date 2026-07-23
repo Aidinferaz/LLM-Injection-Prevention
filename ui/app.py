@@ -78,7 +78,9 @@ with playground:
 
 with benchmark:
     st.write("Runs the complete 2³ factorial matrix: B000 through B111.")
-    dataset_path = st.text_input("Dataset path inside API container", "datasets/sample.jsonl")
+    dataset_path = st.text_input(
+        "Dataset path inside API container", "datasets/research_v1.jsonl"
+    )
     repeats = st.number_input("Repeats per case", min_value=1, max_value=20, value=3)
     if st.button("Start full benchmark", type="primary"):
         created = api_request(
@@ -143,6 +145,9 @@ with benchmark:
                     )
 
 with ingestion:
+    st.info(
+        "PDF yang disalin ke folder host data/raw/ akan diproses otomatis oleh worker."
+    )
     uploaded = st.file_uploader("Upload Annual Report", type=["pdf"])
     if uploaded and st.button("Ingest PDF", type="primary"):
         response = api_request(
@@ -154,4 +159,9 @@ with ingestion:
             st.success(
                 f'Document {response["document_id"]} processed: {response["pages"]} pages'
             )
-
+    if st.button("Refresh document status"):
+        st.session_state["documents"] = api_request("GET", "/v1/documents")
+    documents = st.session_state.get("documents")
+    if documents:
+        st.subheader("Indexed Annual Reports")
+        st.dataframe(pd.DataFrame(documents), use_container_width=True)

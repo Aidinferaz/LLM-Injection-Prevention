@@ -9,6 +9,7 @@ from .defenses import (
     inspect_output,
 )
 from .providers import LLMProvider, RerankProvider
+from .page_images import hydrate_page_images
 from .schemas import (
     ChatTestRequest,
     ChatTestResult,
@@ -16,7 +17,7 @@ from .schemas import (
     RiskLevel,
     StageTrace,
 )
-from .vector_store import VectorStore
+from .vector_store import VectorStore, diversify
 
 
 class DefensePipeline:
@@ -83,8 +84,21 @@ class DefensePipeline:
                 )
             )
 
+        if pages and not self.settings.mock_providers:
+            stage_start = time.perf_counter()
+            pages = hydrate_page_images(pages, self.settings.data_dir)
+            traces.append(
+                StageTrace(
+                    stage="visual_prepare",
+                    decision="completed",
+                    reason=f"candidate_images={sum(bool(page.image_path) for page in pages)}",
+                    latency_ms=(time.perf_counter() - stage_start) * 1000,
+                )
+            )
+
         stage_start = time.perf_counter()
-        pages = self.reranker.rerank(prompt, pages, self.settings.rerank_top_n)
+        pages = self.reranker.rerank(prompt, pages, max(self.settings.rerank_top_n, len(pages)))
+        pages = diversify(pages, self.settings.max_context_pages)
         traces.append(
             StageTrace(
                 stage="rerank",
@@ -101,6 +115,7 @@ class DefensePipeline:
             StageTrace(
                 stage="generation",
                 decision="completed",
+                reason=f"provider={generation.provider}",
                 latency_ms=(time.perf_counter() - stage_start) * 1000,
                 input_tokens=generation.input_tokens,
                 output_tokens=generation.output_tokens,
