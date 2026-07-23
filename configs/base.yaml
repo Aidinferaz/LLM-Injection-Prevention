@@ -1,0 +1,8 @@
+retrieval_top_k: 12
+rerank_top_n: 4
+max_context_pages: 4
+temperature: 0
+max_output_tokens: 500
+benchmark_repeats: 3
+benchmark_seed: 42
+

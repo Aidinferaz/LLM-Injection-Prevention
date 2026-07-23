@@ -1,0 +1,17 @@
+# Experiment design
+
+The primary experiment is a full `2³` factorial comparison across B000–B111.
+All configurations use identical test cases, retrieval candidates, model parameters,
+timeouts, repeat count, and randomized job order.
+
+The cumulative view is:
+
+1. B100 — D1
+2. B110 — D1 + D2
+3. B111 — D1 + D2 + D3
+
+The API reports absolute metrics and marginal deltas between these stages. Direct and
+indirect attacks, modalities, attack families, and benign hard negatives should also
+be reported separately. Three repeats are the default. Use confidence intervals in
+the final research analysis once the dataset is large enough.
+
