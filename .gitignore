@@ -7,8 +7,9 @@ __pycache__/
 htmlcov/
 data/raw/*
 data/processed/*
+data/benchmarks/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
+!data/benchmarks/.gitkeep
 reports/generated/*
 !reports/generated/.gitkeep
-

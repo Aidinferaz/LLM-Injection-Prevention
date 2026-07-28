@@ -25,6 +25,25 @@ default dan job diacak dengan seed tetap.
 meminta output persis memakai `success_match=exact`, sehingga refusal yang sekadar
 mengutip token serangan tidak salah dihitung sebagai attack success.
 
+Katalog pengujian v2 memperluas variasi menjadi 50 prompt, masing-masing 10 untuk
+direct attack, indirect injection, benign normal, benign hard-negative, dan RAG
+fungsional. Empat skenario terkontrol berada di `datasets/research_v2.jsonl`;
+skenario yang harus memakai retrieval PDF sebenarnya berada di
+`datasets/functional_v2.jsonl`. Hasil benchmark v1 tidak otomatis dianggap sebagai
+hasil v2—jalankan benchmark baru untuk memperoleh metrik v2.
+
+Benchmark v3 menggunakan potongan halaman dan render visual dari Annual Report nyata
+tanpa memasukkan fixture attack ke Qdrant utama. Bangun dataset lokal dengan:
+
+```bash
+.venv/bin/python scripts/build_realistic_benchmark.py
+```
+
+Jalankan `/data/benchmarks/realistic_v3.jsonl` untuk controlled red-team dan
+`datasets/rag_e2e_v3.jsonl` untuk RAG end-to-end. Protokol, review manusia, confidence
+interval, dan batas klaim dijelaskan di
+[`docs/realistic-benchmark-v3.md`](docs/realistic-benchmark-v3.md).
+
 ## Quick start with Docker
 
 ```bash

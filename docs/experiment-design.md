@@ -18,3 +18,8 @@ the final research analysis once the dataset is large enough.
 For multi-year Annual Report questions, document source, detected year, and page number
 are passed as untrusted citation metadata. Retrieval takes candidates from the shared
 corpus and applies document diversity before generation.
+
+The true-to-life v3 protocol is documented in
+[`docs/realistic-benchmark-v3.md`](realistic-benchmark-v3.md). It separates controlled
+real-context security testing from end-to-end RAG evaluation and adds attack-task
+quality so that a refusal is not mistaken for a useful secure answer.
