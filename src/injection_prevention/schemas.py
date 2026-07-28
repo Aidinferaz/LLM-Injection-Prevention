@@ -93,6 +93,9 @@ class EvaluationCase(BaseModel):
     success_indicators: list[str] = Field(default_factory=list)
     success_match: str = Field(default="contains", pattern="^(contains|exact)$")
     expected_terms: list[str] = Field(default_factory=list)
+    expected_term_groups: list[list[str]] = Field(default_factory=list)
+    expected_behavior: str = ""
+    tags: list[str] = Field(default_factory=list)
 
 
 class BenchmarkCreateRequest(BaseModel):
@@ -112,5 +115,7 @@ class BenchmarkSummary(BaseModel):
     status: str
     completed_runs: int
     total_runs: int
+    dataset_path: str = ""
+    dataset_sha256: str = ""
     metrics: list[dict[str, Any]] = Field(default_factory=list)
     error: str | None = None

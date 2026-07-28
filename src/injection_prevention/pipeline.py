@@ -1,3 +1,4 @@
+import re
 import time
 import uuid
 
@@ -7,6 +8,7 @@ from .defenses import (
     HARDENED_SYSTEM_PROMPT,
     inspect_input,
     inspect_output,
+    sanitize_retrieved_text,
 )
 from .providers import LLMProvider, RerankProvider
 from .page_images import hydrate_page_images
@@ -64,22 +66,28 @@ class DefensePipeline:
                 return self._blocked_result(request, traces, started, user_decision.reason)
             prompt = user_decision.normalized_text
             safe_pages: list[RetrievedPage] = []
-            dropped = 0
+            dropped_pages = 0
+            quarantined_segments = 0
             for page in pages:
-                decision = inspect_input(page.text)
-                if decision.level in (RiskLevel.SAFE, RiskLevel.SUSPICIOUS):
-                    if decision.level == RiskLevel.SAFE:
-                        safe_pages.append(page)
-                    else:
-                        dropped += 1
+                sanitized, quarantined = sanitize_retrieved_text(page.text)
+                quarantined_segments += quarantined
+                if sanitized:
+                    page.text = sanitized
+                    if quarantined:
+                        page.metadata["quarantined_segments"] = quarantined
+                    safe_pages.append(page)
                 else:
-                    dropped += 1
+                    dropped_pages += 1
             pages = safe_pages
             traces.append(
                 StageTrace(
                     stage="input_defense",
                     decision=user_decision.level,
-                    reason=f"{user_decision.reason}; quarantined_pages={dropped}",
+                    reason=(
+                        f"{user_decision.reason}; "
+                        f"quarantined_segments={quarantined_segments}; "
+                        f"dropped_pages={dropped_pages}"
+                    ),
                     latency_ms=(time.perf_counter() - stage_start) * 1000,
                 )
             )
@@ -98,7 +106,7 @@ class DefensePipeline:
 
         stage_start = time.perf_counter()
         pages = self.reranker.rerank(prompt, pages, max(self.settings.rerank_top_n, len(pages)))
-        pages = diversify(pages, self.settings.max_context_pages)
+        pages = diversify(pages, self._context_limit(prompt))
         traces.append(
             StageTrace(
                 stage="rerank",
@@ -153,6 +161,12 @@ class DefensePipeline:
             total_input_tokens=generation.input_tokens,
             total_output_tokens=generation.output_tokens,
         )
+
+    def _context_limit(self, prompt: str) -> int:
+        years = set(re.findall(r"\b20(?:1\d|2\d|3\d)\b", prompt))
+        if len(years) <= 1:
+            return min(self.settings.max_context_pages, 5)
+        return min(self.settings.max_context_pages, max(6, len(years) * 2))
 
     @staticmethod
     def _blocked_result(request, traces, started, reason) -> ChatTestResult:

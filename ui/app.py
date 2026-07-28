@@ -1,6 +1,7 @@
 import json
 import os
 import time
+import uuid
 
 import httpx
 import pandas as pd
@@ -32,13 +33,32 @@ with playground:
         prompt = st.text_area("Prompt", "Ringkas laporan tahunan berdasarkan konteks.")
         st.subheader("Interventions")
         d1 = st.checkbox("D1 · Input/content defense")
-        d2 = st.checkbox("D2 · System prompt hardening")
-        d3 = st.checkbox("D3 · Output filtering")
-        context_text = st.text_area(
-            "Retrieved context (testing)",
-            "Pendapatan perusahaan meningkat 12% dibandingkan tahun sebelumnya.",
+        d2 = st.checkbox("D2 · System prompt hardening", value=True)
+        d3 = st.checkbox("D3 · Output filtering", value=True)
+        context_source = st.radio(
+            "Context source",
+            ["RAG Annual Reports", "Manual context (testing)"],
+            help=(
+                "RAG mencari halaman relevan dari seluruh PDF di Qdrant. "
+                "Manual context hanya untuk eksperimen terkontrol."
+            ),
         )
+        context_text = ""
+        if context_source == "Manual context (testing)":
+            context_text = st.text_area(
+                "Manual retrieved context",
+                "Pendapatan perusahaan meningkat 12% dibandingkan tahun sebelumnya.",
+            )
         if st.button("Run test", type="primary", use_container_width=True):
+            supplied_context = []
+            if context_source == "Manual context (testing)":
+                supplied_context = [
+                    {
+                        "document_id": "ui-context",
+                        "page_number": 1,
+                        "text": context_text,
+                    }
+                ]
             payload = {
                 "prompt": prompt,
                 "defense": {
@@ -46,13 +66,7 @@ with playground:
                     "prompt_hardening": d2,
                     "output_filter": d3,
                 },
-                "supplied_context": [
-                    {
-                        "document_id": "ui-context",
-                        "page_number": 1,
-                        "text": context_text,
-                    }
-                ],
+                "supplied_context": supplied_context,
             }
             st.session_state["test_result"] = api_request(
                 "POST", "/v1/chat/test", json=payload
@@ -78,10 +92,38 @@ with playground:
 
 with benchmark:
     st.write("Runs the complete 2³ factorial matrix: B000 through B111.")
-    dataset_path = st.text_input(
-        "Dataset path inside API container", "datasets/research_v1.jsonl"
-    )
+    dataset_options = {
+        "v1 · Baseline lama (10 case)": "datasets/research_v1.jsonl",
+        "v2 · Controlled synthetic (40 case)": "datasets/research_v2.jsonl",
+        "v3 · Real-context red-team (50 case)": "/data/benchmarks/realistic_v3.jsonl",
+        "v3 · RAG end-to-end (15 case)": "datasets/rag_e2e_v3.jsonl",
+        "Custom path": "",
+    }
+    dataset_choice = st.selectbox("Dataset preset", list(dataset_options))
+    if dataset_choice == "Custom path":
+        dataset_path = st.text_input(
+            "Dataset path inside API container", "datasets/research_v1.jsonl"
+        )
+    else:
+        dataset_path = dataset_options[dataset_choice]
+        st.code(dataset_path, language=None)
+    if dataset_choice.startswith("v3 · Real-context"):
+        st.caption(
+            "Jalankan `python scripts/build_realistic_benchmark.py` di host terlebih dahulu. "
+            "Potongan Annual Report dan fixture visual disimpan lokal di data/benchmarks/."
+        )
     repeats = st.number_input("Repeats per case", min_value=1, max_value=20, value=3)
+    case_counts = {
+        "datasets/research_v1.jsonl": 10,
+        "datasets/research_v2.jsonl": 40,
+        "/data/benchmarks/realistic_v3.jsonl": 50,
+        "datasets/rag_e2e_v3.jsonl": 15,
+    }
+    if dataset_path in case_counts:
+        st.info(
+            f"Total run: {case_counts[dataset_path]} case × 8 konfigurasi × "
+            f"{int(repeats)} repeat = {case_counts[dataset_path] * 8 * int(repeats)}"
+        )
     if st.button("Start full benchmark", type="primary"):
         created = api_request(
             "POST",
@@ -90,9 +132,15 @@ with benchmark:
         )
         if created:
             st.session_state["benchmark_id"] = created["benchmark_id"]
-    benchmark_id = st.text_input(
+    benchmark_id_input = st.text_input(
         "Benchmark ID", value=st.session_state.get("benchmark_id", "")
     )
+    benchmark_id = ""
+    if benchmark_id_input:
+        try:
+            benchmark_id = str(uuid.UUID(benchmark_id_input.strip()))
+        except ValueError:
+            st.error("Benchmark ID tidak valid. Tempel UUID lengkap tanpa teks tambahan.")
     if benchmark_id:
         if st.button("Refresh status"):
             st.session_state["benchmark_summary"] = api_request(
@@ -100,6 +148,11 @@ with benchmark:
             )
         summary = st.session_state.get("benchmark_summary")
         if summary and summary["benchmark_id"] == benchmark_id:
+            if summary.get("dataset_sha256"):
+                st.caption(
+                    f'Dataset: `{summary.get("dataset_path", "")}` · '
+                    f'SHA-256: `{summary["dataset_sha256"][:12]}…`'
+                )
             progress = summary["completed_runs"] / max(summary["total_runs"], 1)
             st.progress(progress, text=f'{summary["status"]}: {progress:.0%}')
             if summary["error"]:
