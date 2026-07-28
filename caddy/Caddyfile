@@ -1,0 +1,7 @@
+:8080 {
+	basic_auth {
+		admin $2a$14$Ba5F5F2R8.Vf6pFxvFM4eeXep96S0Ca5zg3yQWJUWQPY.jafM7Tg2
+	}
+
+	reverse_proxy ui:8501
+}

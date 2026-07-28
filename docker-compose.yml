@@ -14,6 +14,7 @@ services:
       - "8000:8000"
     volumes:
       - ./data:/data
+      - ./datasets:/app/datasets:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,6 +53,17 @@ services:
       - "8501:8501"
     depends_on:
       - api
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "8888:8080"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - ui
     restart: unless-stopped
 
   postgres:
@@ -104,3 +116,4 @@ volumes:
   postgres_data:
   qdrant_data:
   grafana_data:
+  caddy_data:
