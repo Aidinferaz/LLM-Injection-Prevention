@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     rerank_model: str = "nvidia/llama-nemotron-rerank-vl-1b-v2:free"
     database_url: str = "sqlite:///./injection_prevention.db"
     qdrant_url: str = "http://localhost:6333"
+    qdrant_collection: str = "annual_report_pages"
     data_dir: Path = Path("data")
     mock_providers: bool = True
     request_timeout_seconds: float = 30.0
@@ -33,6 +34,12 @@ class Settings(BaseSettings):
     air_multimodal_enabled: bool = True
     max_context_images: int = 4
     max_output_tokens: int = 500
+    api_key: str = ""
+    llm_check_enabled: bool = True
+    llm_check_provider: str = "air"
+    llm_check_model: str = ""
+    llm_check_max_tokens: int = 150
+    llm_check_timeout_seconds: float = 15.0
 
 
 @lru_cache

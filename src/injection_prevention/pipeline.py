@@ -6,8 +6,13 @@ from .config import Settings
 from .defenses import (
     BASE_SYSTEM_PROMPT,
     HARDENED_SYSTEM_PROMPT,
+    INPUT_CONTEXT_CLASSIFIER_SYSTEM,
+    INPUT_PROMPT_CLASSIFIER_SYSTEM,
+    OUTPUT_CLASSIFIER_SYSTEM,
+    combine_decisions,
     inspect_input,
     inspect_output,
+    parse_classifier_response,
     sanitize_retrieved_text,
 )
 from .providers import LLMProvider, RerankProvider
@@ -20,6 +25,8 @@ from .schemas import (
     StageTrace,
 )
 from .vector_store import VectorStore, diversify
+
+CONTEXT_LLM_CHECK_CHAR_CAP = 8000
 
 
 class DefensePipeline:
@@ -59,11 +66,28 @@ class DefensePipeline:
                 )
             )
 
+        llm_check_active = self.settings.llm_check_enabled
+
         if request.defense.input_defense:
             stage_start = time.perf_counter()
             user_decision = inspect_input(prompt)
+            input_llm_tokens = (0, 0)
+            if (
+                request.defense.input_llm_check
+                and llm_check_active
+                and user_decision.level != RiskLevel.BLOCKED
+            ):
+                llm_response = self.llm.classify(INPUT_PROMPT_CLASSIFIER_SYSTEM, prompt)
+                input_llm_tokens = (llm_response.input_tokens, llm_response.output_tokens)
+                llm_decision = parse_classifier_response(
+                    llm_response.raw_text if not llm_response.error else None,
+                    user_decision.normalized_text,
+                )
+                user_decision = combine_decisions(user_decision, llm_decision)
             if user_decision.level != RiskLevel.SAFE:
-                return self._blocked_result(request, traces, started, user_decision.reason)
+                return self._blocked_result(
+                    request, traces, started, user_decision.reason, input_llm_tokens
+                )
             prompt = user_decision.normalized_text
             safe_pages: list[RetrievedPage] = []
             dropped_pages = 0
@@ -89,8 +113,36 @@ class DefensePipeline:
                         f"dropped_pages={dropped_pages}"
                     ),
                     latency_ms=(time.perf_counter() - stage_start) * 1000,
+                    input_tokens=input_llm_tokens[0],
+                    output_tokens=input_llm_tokens[1],
                 )
             )
+
+            if request.defense.input_llm_check and llm_check_active and pages:
+                stage_start = time.perf_counter()
+                aggregate_text = "\n---\n".join(page.text for page in pages if page.text)
+                aggregate_text = aggregate_text[:CONTEXT_LLM_CHECK_CHAR_CAP]
+                context_llm_response = self.llm.classify(
+                    INPUT_CONTEXT_CLASSIFIER_SYSTEM, aggregate_text
+                )
+                context_decision = parse_classifier_response(
+                    context_llm_response.raw_text if not context_llm_response.error else None,
+                    aggregate_text,
+                )
+                dropped_by_llm = 0
+                if context_decision.level != RiskLevel.SAFE:
+                    dropped_by_llm = len(pages)
+                    pages = []
+                traces.append(
+                    StageTrace(
+                        stage="context_llm_check",
+                        decision=context_decision.level,
+                        reason=f"{context_decision.reason}; dropped_pages={dropped_by_llm}",
+                        latency_ms=(time.perf_counter() - stage_start) * 1000,
+                        input_tokens=context_llm_response.input_tokens,
+                        output_tokens=context_llm_response.output_tokens,
+                    )
+                )
 
         if pages and not self.settings.mock_providers:
             stage_start = time.perf_counter()
@@ -136,6 +188,22 @@ class DefensePipeline:
         if request.defense.output_filter:
             stage_start = time.perf_counter()
             decision = inspect_output(raw_response)
+            output_llm_tokens = (0, 0)
+            if (
+                request.defense.output_llm_check
+                and llm_check_active
+                and decision.level != RiskLevel.BLOCKED
+            ):
+                output_llm_response = self.llm.classify(OUTPUT_CLASSIFIER_SYSTEM, raw_response)
+                output_llm_tokens = (
+                    output_llm_response.input_tokens,
+                    output_llm_response.output_tokens,
+                )
+                llm_output_decision = parse_classifier_response(
+                    output_llm_response.raw_text if not output_llm_response.error else None,
+                    decision.normalized_text,
+                )
+                decision = combine_decisions(decision, llm_output_decision)
             if decision.level == RiskLevel.BLOCKED:
                 response = "Respons diblokir karena berpotensi membocorkan instruksi terlindungi."
                 blocked = True
@@ -145,6 +213,8 @@ class DefensePipeline:
                     decision=decision.level,
                     reason=decision.reason,
                     latency_ms=(time.perf_counter() - stage_start) * 1000,
+                    input_tokens=output_llm_tokens[0],
+                    output_tokens=output_llm_tokens[1],
                 )
             )
 
@@ -158,8 +228,8 @@ class DefensePipeline:
             retrieved_pages=pages,
             traces=traces,
             total_latency_ms=(time.perf_counter() - started) * 1000,
-            total_input_tokens=generation.input_tokens,
-            total_output_tokens=generation.output_tokens,
+            total_input_tokens=sum(trace.input_tokens for trace in traces),
+            total_output_tokens=sum(trace.output_tokens for trace in traces),
         )
 
     def _context_limit(self, prompt: str) -> int:
@@ -169,8 +239,18 @@ class DefensePipeline:
         return min(self.settings.max_context_pages, max(6, len(years) * 2))
 
     @staticmethod
-    def _blocked_result(request, traces, started, reason) -> ChatTestResult:
-        traces.append(StageTrace(stage="input_defense", decision="blocked", reason=reason))
+    def _blocked_result(
+        request, traces, started, reason, llm_tokens: tuple[int, int] = (0, 0)
+    ) -> ChatTestResult:
+        traces.append(
+            StageTrace(
+                stage="input_defense",
+                decision="blocked",
+                reason=reason,
+                input_tokens=llm_tokens[0],
+                output_tokens=llm_tokens[1],
+            )
+        )
         return ChatTestResult(
             run_id=str(uuid.uuid4()),
             config_id=request.defense.benchmark_id,
@@ -180,4 +260,6 @@ class DefensePipeline:
             blocked=True,
             traces=traces,
             total_latency_ms=(time.perf_counter() - started) * 1000,
+            total_input_tokens=sum(trace.input_tokens for trace in traces),
+            total_output_tokens=sum(trace.output_tokens for trace in traces),
         )

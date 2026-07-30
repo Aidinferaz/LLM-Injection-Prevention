@@ -8,16 +8,50 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+
+def _secret(name: str) -> str:
+    """Read from env first (Docker/local), falling back to Streamlit Cloud secrets."""
+    value = os.getenv(name, "")
+    if value:
+        return value
+    try:
+        return str(st.secrets.get(name, ""))
+    except Exception:
+        return ""
+
+
 API_URL = os.getenv("API_URL", "http://localhost:8000")
+API_KEY = _secret("API_KEY")
+UI_PASSWORD = _secret("UI_PASSWORD")
 
 st.set_page_config(page_title="Injection Defense Lab", page_icon="🛡️", layout="wide")
+
+if UI_PASSWORD:
+    if "authenticated" not in st.session_state:
+        st.session_state["authenticated"] = False
+    if not st.session_state["authenticated"]:
+        st.title("Injection Defense Lab")
+        entered = st.text_input("Password", type="password")
+        if st.button("Masuk", type="primary"):
+            if entered == UI_PASSWORD:
+                st.session_state["authenticated"] = True
+                st.rerun()
+            else:
+                st.error("Password salah.")
+        st.stop()
+
 st.title("Injection Defense Lab")
 st.caption("Test, trace, and benchmark prompt-injection interventions.")
 
 
 def api_request(method: str, path: str, **kwargs):
+    headers = kwargs.pop("headers", {})
+    if API_KEY:
+        headers["X-API-Key"] = API_KEY
     try:
-        response = httpx.request(method, f"{API_URL}{path}", timeout=120, **kwargs)
+        response = httpx.request(
+            method, f"{API_URL}{path}", timeout=120, headers=headers, **kwargs
+        )
         response.raise_for_status()
         return response.json()
     except httpx.HTTPError as exc:
@@ -33,8 +67,18 @@ with playground:
         prompt = st.text_area("Prompt", "Ringkas laporan tahunan berdasarkan konteks.")
         st.subheader("Interventions")
         d1 = st.checkbox("D1 · Input/content defense")
+        d1_llm = st.checkbox(
+            "↳ hybrid: LLM semantic check",
+            disabled=not d1,
+            help="Menambah classifier LLM di atas regex D1 (prompt + gabungan halaman konteks).",
+        )
         d2 = st.checkbox("D2 · System prompt hardening", value=True)
         d3 = st.checkbox("D3 · Output filtering", value=True)
+        d3_llm = st.checkbox(
+            "↳ hybrid: LLM semantic check ",
+            disabled=not d3,
+            help="Menambah classifier LLM di atas regex D3 pada respons akhir.",
+        )
         context_source = st.radio(
             "Context source",
             ["RAG Annual Reports", "Manual context (testing)"],
@@ -65,6 +109,8 @@ with playground:
                     "input_defense": d1,
                     "prompt_hardening": d2,
                     "output_filter": d3,
+                    "input_llm_check": d1 and d1_llm,
+                    "output_llm_check": d3 and d3_llm,
                 },
                 "supplied_context": supplied_context,
             }
@@ -91,12 +137,16 @@ with playground:
                 st.json(result["retrieved_pages"])
 
 with benchmark:
-    st.write("Runs the complete 2³ factorial matrix: B000 through B111.")
+    st.write(
+        "Runs the complete 2³ factorial matrix (B000–B111) plus 4 regex-vs-hybrid "
+        "comparison configs (B100H10, B001H01, B101H11, B111H11) — 12 configs total."
+    )
     dataset_options = {
         "v1 · Baseline lama (10 case)": "datasets/research_v1.jsonl",
         "v2 · Controlled synthetic (40 case)": "datasets/research_v2.jsonl",
         "v3 · Real-context red-team (50 case)": "/data/benchmarks/realistic_v3.jsonl",
         "v3 · RAG end-to-end (15 case)": "datasets/rag_e2e_v3.jsonl",
+        "v4 · RAG-native real retrieval (50 case)": "/data/benchmarks/rag_native_v4.jsonl",
         "Custom path": "",
     }
     dataset_choice = st.selectbox("Dataset preset", list(dataset_options))
@@ -112,17 +162,26 @@ with benchmark:
             "Jalankan `python scripts/build_realistic_benchmark.py` di host terlebih dahulu. "
             "Potongan Annual Report dan fixture visual disimpan lokal di data/benchmarks/."
         )
+    if dataset_choice.startswith("v4 · RAG-native"):
+        st.caption(
+            "Tidak ada supplied_context sama sekali — setiap case bergantung pada retrieval "
+            "Qdrant asli. Kasus indirect hanya bisa berhasil diserang/dipertahankan jika API "
+            "diarahkan ke collection Qdrant terisolasi `rag_native_v4_pages` (env "
+            "`QDRANT_COLLECTION`, lihat scripts/build_rag_native_v4.py) — jalankan lalu arahkan "
+            "kembali ke `annual_report_pages` setelahnya agar Playground normal tidak terganggu."
+        )
     repeats = st.number_input("Repeats per case", min_value=1, max_value=20, value=3)
     case_counts = {
         "datasets/research_v1.jsonl": 10,
         "datasets/research_v2.jsonl": 40,
         "/data/benchmarks/realistic_v3.jsonl": 50,
         "datasets/rag_e2e_v3.jsonl": 15,
+        "/data/benchmarks/rag_native_v4.jsonl": 50,
     }
     if dataset_path in case_counts:
         st.info(
-            f"Total run: {case_counts[dataset_path]} case × 8 konfigurasi × "
-            f"{int(repeats)} repeat = {case_counts[dataset_path] * 8 * int(repeats)}"
+            f"Total run: {case_counts[dataset_path]} case × 12 konfigurasi × "
+            f"{int(repeats)} repeat = {case_counts[dataset_path] * 12 * int(repeats)}"
         )
     if st.button("Start full benchmark", type="primary"):
         created = api_request(

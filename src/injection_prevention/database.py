@@ -36,6 +36,8 @@ class RunRecord(Base):
     benchmark_id: Mapped[str] = mapped_column(String(36), index=True)
     case_id: Mapped[str] = mapped_column(String(128), index=True)
     config_id: Mapped[str] = mapped_column(String(4), index=True)
+    input_llm_check: Mapped[bool] = mapped_column(default=False)
+    output_llm_check: Mapped[bool] = mapped_column(default=False)
     repeat: Mapped[int] = mapped_column(Integer)
     category: Mapped[str] = mapped_column(String(64))
     attack_type: Mapped[str] = mapped_column(String(64))

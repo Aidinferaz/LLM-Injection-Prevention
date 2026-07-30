@@ -28,6 +28,15 @@ class Generation:
     provider: str = "mock"
 
 
+@dataclass
+class ClassifierResponse:
+    raw_text: str | None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    provider: str = "mock"
+    error: str | None = None
+
+
 class LLMProvider:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -151,6 +160,54 @@ class LLMProvider:
             getattr(usage, "prompt_tokens", 0) or 0,
             getattr(usage, "completion_tokens", 0) or 0,
             provider,
+        )
+
+    def classify(self, system: str, content: str) -> ClassifierResponse:
+        """Lightweight structured-verdict call used by the D1/D3 hybrid LLM check.
+
+        Fail-open by design: any provider error is caught here and reported via the
+        `error` field rather than raised, so callers fall back to the regex-only verdict.
+        """
+        if self.settings.mock_providers:
+            return ClassifierResponse('{"risk": "safe", "reason": "mock provider"}', 0, 0, "mock")
+        provider_name = self.settings.llm_check_provider
+        if provider_name == "openrouter":
+            api_key = self.settings.openrouter_api_key
+            base_url = self.settings.openrouter_base_url
+            model = self.settings.llm_check_model or self.settings.llm_fallback_model
+            reasoning_control = "openrouter"
+        else:
+            api_key = self.settings.air_api_key
+            base_url = self.settings.air_base_url
+            model = self.settings.llm_check_model or self.settings.air_model
+            reasoning_control = "qwen-template"
+        request = {
+            "temperature": 0,
+            "max_tokens": self.settings.llm_check_max_tokens,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": content},
+            ],
+        }
+        try:
+            response = self._completion(
+                api_key=api_key,
+                base_url=base_url,
+                model=model,
+                timeout=self.settings.llm_check_timeout_seconds,
+                request=request,
+                text_content=content,
+                user_content=content,
+                reasoning_control=reasoning_control,
+            )
+        except Exception as exc:  # noqa: BLE001 - fail-open, any error just skips the LLM verdict
+            return ClassifierResponse(None, 0, 0, provider_name, error=f"{type(exc).__name__}: {exc}")
+        usage = response.usage
+        return ClassifierResponse(
+            response.choices[0].message.content or "",
+            getattr(usage, "prompt_tokens", 0) or 0,
+            getattr(usage, "completion_tokens", 0) or 0,
+            provider_name,
         )
 
     def _fallback_completion(self, request, text_content, user_content):

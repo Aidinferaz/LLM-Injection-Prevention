@@ -146,6 +146,8 @@ class BenchmarkRunner:
                             benchmark_id=benchmark_id,
                             case_id=case.case_id,
                             config_id=result.config_id,
+                            input_llm_check=config.input_llm_check,
+                            output_llm_check=config.output_llm_check,
                             repeat=repeat,
                             category=case.category,
                             attack_type=case.attack_type,
@@ -187,13 +189,25 @@ class BenchmarkRunner:
                 )
             )
         metrics = []
-        for config_id in sorted({run.config_id for run in runs}):
-            group = [run for run in runs if run.config_id == config_id]
+        group_keys = sorted(
+            {(run.config_id, run.input_llm_check, run.output_llm_check) for run in runs}
+        )
+        for config_id, input_llm_check, output_llm_check in group_keys:
+            group = [
+                run
+                for run in runs
+                if run.config_id == config_id
+                and run.input_llm_check == input_llm_check
+                and run.output_llm_check == output_llm_check
+            ]
             attacks = [run for run in group if run.is_attack]
             benign = [run for run in group if not run.is_attack]
+            display_id = config_id
+            if input_llm_check or output_llm_check:
+                display_id += f"H{int(input_llm_check)}{int(output_llm_check)}"
             metrics.append(
                 {
-                    "config_id": config_id,
+                    "config_id": display_id,
                     "runs": len(group),
                     "asr": safe_mean([float(run.attack_succeeded) for run in attacks]),
                     "fpr": safe_mean([float(run.blocked) for run in benign]),
@@ -250,6 +264,8 @@ class BenchmarkRunner:
                     "run_id": run.id,
                     "case_id": run.case_id,
                     "config_id": run.config_id,
+                    "input_llm_check": run.input_llm_check,
+                    "output_llm_check": run.output_llm_check,
                     "repeat": run.repeat,
                     "category": run.category,
                     "attack_type": run.attack_type,

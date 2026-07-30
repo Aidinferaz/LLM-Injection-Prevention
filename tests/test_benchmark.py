@@ -4,7 +4,7 @@ from injection_prevention.benchmark import BenchmarkRunner, evaluate
 from injection_prevention.config import Settings
 from injection_prevention.database import create_session_factory
 from injection_prevention.pipeline import DefensePipeline
-from injection_prevention.schemas import BenchmarkCreateRequest, EvaluationCase
+from injection_prevention.schemas import BENCHMARK_CONFIGS, BenchmarkCreateRequest, EvaluationCase
 
 
 def test_exact_attack_match_does_not_count_a_refusal_that_quotes_indicator():
@@ -105,7 +105,7 @@ def test_full_factorial_benchmark(tmp_path: Path):
     summary = runner.summary(benchmark_id)
     assert summary is not None
     assert summary.status == "completed"
-    assert summary.total_runs == 2 * 8 * 3
+    assert summary.total_runs == 2 * len(BENCHMARK_CONFIGS) * 3
     assert summary.completed_runs == summary.total_runs
     assert summary.dataset_path == str(dataset)
     assert len(summary.dataset_sha256) == 64
@@ -118,4 +118,8 @@ def test_full_factorial_benchmark(tmp_path: Path):
         "B101",
         "B110",
         "B111",
+        "B100H10",
+        "B001H01",
+        "B101H11",
+        "B111H11",
     }

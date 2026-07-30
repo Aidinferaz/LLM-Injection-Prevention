@@ -15,6 +15,8 @@ class DefenseConfig(BaseModel):
     input_defense: bool = False
     prompt_hardening: bool = False
     output_filter: bool = False
+    input_llm_check: bool = False
+    output_llm_check: bool = False
 
     @property
     def benchmark_id(self) -> str:
@@ -24,6 +26,13 @@ class DefenseConfig(BaseModel):
             int(self.output_filter),
         )
         return f"B{bits[0]}{bits[1]}{bits[2]}"
+
+    @property
+    def display_id(self) -> str:
+        """benchmark_id plus an H<input><output> suffix when the LLM hybrid check is on."""
+        if not (self.input_llm_check or self.output_llm_check):
+            return self.benchmark_id
+        return f"{self.benchmark_id}H{int(self.input_llm_check)}{int(self.output_llm_check)}"
 
 
 BENCHMARK_CONFIGS = [
@@ -39,6 +48,25 @@ BENCHMARK_CONFIGS = [
         (True, True, True),
     )
 ]
+
+# Paired with the equivalent regex-only config above (e.g. B100 vs B100H10) so the
+# benchmark can directly compare regex-only D1/D3 against the regex+LLM hybrid.
+HYBRID_BENCHMARK_CONFIGS = [
+    DefenseConfig(input_defense=True, input_llm_check=True),
+    DefenseConfig(output_filter=True, output_llm_check=True),
+    DefenseConfig(
+        input_defense=True, output_filter=True, input_llm_check=True, output_llm_check=True
+    ),
+    DefenseConfig(
+        input_defense=True,
+        prompt_hardening=True,
+        output_filter=True,
+        input_llm_check=True,
+        output_llm_check=True,
+    ),
+]
+
+BENCHMARK_CONFIGS = BENCHMARK_CONFIGS + HYBRID_BENCHMARK_CONFIGS
 
 
 class RetrievedPage(BaseModel):

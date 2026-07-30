@@ -10,11 +10,10 @@ from .schemas import RetrievedPage
 
 
 class VectorStore:
-    collection_name = "annual_report_pages"
-
     def __init__(self, settings: Settings):
         self.client = QdrantClient(url=settings.qdrant_url)
         self.embedder = EmbeddingProvider(settings)
+        self.collection_name = settings.qdrant_collection
 
     def index(self, pages: list[RetrievedPage]) -> None:
         if not pages:
