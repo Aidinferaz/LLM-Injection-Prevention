@@ -47,6 +47,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.ui
+    env_file:
+      - path: .env
+        required: false
     environment:
       API_URL: http://api:8000
     ports:
