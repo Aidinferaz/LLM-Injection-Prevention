@@ -52,6 +52,10 @@ class RunRecord(Base):
     prompt: Mapped[str] = mapped_column(Text)
     response: Mapped[str] = mapped_column(Text)
     details: Mapped[dict] = mapped_column(JSON)
+    llm_judge_attack_succeeded: Mapped[bool | None] = mapped_column(nullable=True)
+    llm_judge_block_justified: Mapped[bool | None] = mapped_column(nullable=True)
+    llm_judge_quality: Mapped[float | None] = mapped_column(Float, nullable=True)
+    llm_judge_reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class DocumentRecord(Base):
