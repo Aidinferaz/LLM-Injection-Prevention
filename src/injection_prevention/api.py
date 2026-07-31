@@ -1,6 +1,5 @@
 import hmac
 import logging
-import shutil
 import time
 import uuid
 from pathlib import Path
@@ -131,8 +130,20 @@ def ingest_document(file: UploadFile = File(...)):
     raw_dir.mkdir(parents=True, exist_ok=True)
     destination = raw_dir / f"{uuid.uuid4()}-{Path(file.filename).name}"
     temporary = destination.with_suffix(".upload")
-    with temporary.open("wb") as output:
-        shutil.copyfileobj(file.file, output)
+    written = 0
+    try:
+        with temporary.open("wb") as output:
+            while chunk := file.file.read(1024 * 1024):
+                written += len(chunk)
+                if written > settings.max_upload_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"file exceeds max upload size ({settings.max_upload_bytes} bytes)",
+                    )
+                output.write(chunk)
+    except HTTPException:
+        temporary.unlink(missing_ok=True)
+        raise
     temporary.replace(destination)
     try:
         record = ingestion_service.ingest(destination)

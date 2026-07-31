@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     llm_check_model: str = ""
     llm_check_max_tokens: int = 150
     llm_check_timeout_seconds: float = 15.0
+    max_upload_bytes: int = 300_000_000
 
 
 @lru_cache

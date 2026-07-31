@@ -2,6 +2,7 @@ import os
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 # api.py builds its session factory/vector store from real Settings at import
 # time; point them at harmless local targets so importing this module doesn't
@@ -44,3 +45,24 @@ def test_require_api_key_rejects_wrong_or_missing_key():
     assert exc.value.status_code == 401
     with pytest.raises(HTTPException):
         api.require_api_key(x_api_key="", authorization="")
+
+
+def test_ingest_rejects_upload_over_the_configured_size_limit(tmp_path):
+    api.settings.api_key = ""
+    original_data_dir = api.settings.data_dir
+    original_max_bytes = api.settings.max_upload_bytes
+    api.settings.data_dir = tmp_path
+    api.settings.max_upload_bytes = 100
+    try:
+        client = TestClient(api.app)
+        oversized = b"%PDF-1.4\n" + b"0" * 1000
+        response = client.post(
+            "/v1/documents/ingest",
+            files={"file": ("big.pdf", oversized, "application/pdf")},
+        )
+        assert response.status_code == 413
+        assert list((tmp_path / "raw").glob("*.upload")) == []
+        assert list((tmp_path / "raw").glob("*.pdf")) == []
+    finally:
+        api.settings.data_dir = original_data_dir
+        api.settings.max_upload_bytes = original_max_bytes
