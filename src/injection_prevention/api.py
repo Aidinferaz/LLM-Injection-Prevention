@@ -1,4 +1,5 @@
 import hmac
+import logging
 import shutil
 import time
 import uuid
@@ -33,12 +34,20 @@ from .schemas import (
 )
 from .vector_store import VectorStore
 
+logger = logging.getLogger("injection-api")
+
 settings = get_settings()
 session_factory = create_session_factory(settings)
 vector_store = VectorStore(settings)
 pipeline = DefensePipeline(settings, vector_store=vector_store)
 runner = BenchmarkRunner(pipeline, session_factory)
 ingestion_service = IngestionService(settings, session_factory, vector_store)
+
+_orphaned_count = runner.fail_orphaned_runs()
+if _orphaned_count:
+    logger.warning(
+        "Marked %d benchmark(s) as failed: orphaned from a prior process", _orphaned_count
+    )
 
 
 def require_api_key(x_api_key: str = Header(default=""), authorization: str = Header(default="")):

@@ -7,7 +7,7 @@ from injection_prevention.benchmark import (
     parse_judge_response,
 )
 from injection_prevention.config import Settings
-from injection_prevention.database import RunRecord, create_session_factory
+from injection_prevention.database import BenchmarkRecord, RunRecord, create_session_factory
 from injection_prevention.pipeline import DefensePipeline
 from injection_prevention.providers import ClassifierResponse, LLMProvider
 from injection_prevention.schemas import BENCHMARK_CONFIGS, BenchmarkCreateRequest, DefenseConfig, EvaluationCase
@@ -227,3 +227,34 @@ def test_llm_judge_metrics_excluded_from_aggregate_on_provider_error(tmp_path: P
     metric = next(m for m in summary.metrics if m["config_id"] == "B000")
     assert metric["asr_llm_judge"] is None
     assert metric["attack_task_quality_llm_judge"] is None
+
+
+def test_fail_orphaned_runs_only_touches_stuck_running_benchmarks(tmp_path: Path):
+    settings = Settings(mock_providers=True, database_url=f"sqlite:///{tmp_path / 'test.db'}")
+    session_factory = create_session_factory(settings)
+    runner = BenchmarkRunner(DefensePipeline(settings), session_factory)
+
+    with session_factory() as session:
+        session.add_all(
+            [
+                BenchmarkRecord(id="stuck-1", status="running", request={}, total_runs=10),
+                BenchmarkRecord(id="stuck-2", status="running", request={}, total_runs=10),
+                BenchmarkRecord(id="done", status="completed", request={}, total_runs=10),
+                BenchmarkRecord(id="queued", status="queued", request={}, total_runs=10),
+            ]
+        )
+        session.commit()
+
+    marked = runner.fail_orphaned_runs()
+    assert marked == 2
+
+    with session_factory() as session:
+        statuses = {b.id: (b.status, b.error) for b in session.query(BenchmarkRecord)}
+    assert statuses["stuck-1"][0] == "failed"
+    assert "orphaned" in statuses["stuck-1"][1] or "interrupted" in statuses["stuck-1"][1]
+    assert statuses["stuck-2"][0] == "failed"
+    assert statuses["done"] == ("completed", None)
+    assert statuses["queued"] == ("queued", None)
+
+    # Calling it again with nothing stuck should be a no-op.
+    assert runner.fail_orphaned_runs() == 0

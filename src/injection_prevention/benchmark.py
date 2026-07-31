@@ -180,6 +180,29 @@ class BenchmarkRunner:
         self.pipeline = pipeline
         self.session_factory = session_factory
 
+    def fail_orphaned_runs(self) -> int:
+        """Mark benchmarks stuck in status="running" as failed.
+
+        A record can only be "running" via a live FastAPI BackgroundTask, which
+        only exists inside the process that started it. Any such record found
+        right after a fresh process start is therefore always orphaned - the
+        process that was supposed to finish it is gone (crash, redeploy,
+        restart) - so this is safe to call unconditionally at API startup.
+        Returns the number of benchmarks marked failed.
+        """
+        with self.session_factory() as session:
+            stuck = list(
+                session.scalars(select(BenchmarkRecord).where(BenchmarkRecord.status == "running"))
+            )
+            for benchmark in stuck:
+                benchmark.status = "failed"
+                benchmark.error = (
+                    "interrupted: no active process was running this benchmark "
+                    "(detected at API startup, likely a crash or restart)"
+                )
+            session.commit()
+            return len(stuck)
+
     def create(self, request: BenchmarkCreateRequest) -> str:
         benchmark_id = str(uuid.uuid4())
         cases = load_dataset(request.dataset_path)
