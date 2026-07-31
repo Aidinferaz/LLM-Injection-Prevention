@@ -41,16 +41,23 @@ runner = BenchmarkRunner(pipeline, session_factory)
 ingestion_service = IngestionService(settings, session_factory, vector_store)
 
 
-def require_api_key(x_api_key: str = Header(default="")):
+def require_api_key(x_api_key: str = Header(default=""), authorization: str = Header(default="")):
     """Reject requests with a missing/wrong key once API_KEY is configured.
 
-    Left open when unset so local dev keeps working without setup; this must
-    be set before the API is reachable from outside localhost.
+    Accepts the key either as `X-API-Key` (used by the UI/scripts) or as a
+    standard `Authorization: Bearer <key>` (used by Prometheus's
+    authorization/credentials_file scrape option, which can't send custom
+    headers). Left open when unset so local dev keeps working without setup;
+    this must be set before the API is reachable from outside localhost.
     """
     if not settings.api_key:
         return
-    if not hmac.compare_digest(x_api_key, settings.api_key):
-        raise HTTPException(status_code=401, detail="missing or invalid API key")
+    bearer = authorization.removeprefix("Bearer ").strip() if authorization else ""
+    if hmac.compare_digest(x_api_key, settings.api_key):
+        return
+    if hmac.compare_digest(bearer, settings.api_key):
+        return
+    raise HTTPException(status_code=401, detail="missing or invalid API key")
 
 
 app = FastAPI(title=settings.app_name, version="0.1.0")

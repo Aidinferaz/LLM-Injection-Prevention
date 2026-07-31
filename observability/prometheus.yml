@@ -3,6 +3,8 @@ global:
 
 scrape_configs:
   - job_name: injection-api
+    authorization:
+      credentials_file: /etc/prometheus/prometheus_token
     static_configs:
       - targets: ["api:8000"]
 
