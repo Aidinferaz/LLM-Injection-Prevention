@@ -353,13 +353,11 @@ class RerankProvider:
                 page_terms = set(normalize_words(page.text))
                 page.rerank_score = len(terms & page_terms) / max(len(terms), 1)
             return sorted(pages, key=lambda page: page.rerank_score or 0, reverse=True)[:top_n]
-        documents = []
-        for page in pages:
-            document = {"text": page.text}
-            if page.image_path:
-                encoded = base64.b64encode(Path(page.image_path).read_bytes()).decode("ascii")
-                document["image"] = f"data:image/jpeg;base64,{encoded}"
-            documents.append(document)
+        # Text-only: attaching page images pushed rerank latency from ~1.2s to
+        # ~10s for 20 candidates (measured against the free VL rerank model).
+        # Generation still receives images for the final selected pages via
+        # hydrate_page_images, so visual-conflict handling is unaffected.
+        documents = [{"text": page.text} for page in pages]
         results = None
         for attempt in range(2):
             response = httpx.post(

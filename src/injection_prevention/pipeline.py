@@ -152,18 +152,6 @@ class DefensePipeline:
                     )
                 )
 
-        if pages and not self.settings.mock_providers:
-            stage_start = time.perf_counter()
-            pages = hydrate_page_images(pages, self.settings.data_dir)
-            traces.append(
-                StageTrace(
-                    stage="visual_prepare",
-                    decision="completed",
-                    reason=f"candidate_images={sum(bool(page.image_path) for page in pages)}",
-                    latency_ms=(time.perf_counter() - stage_start) * 1000,
-                )
-            )
-
         stage_start = time.perf_counter()
         pages = self.reranker.rerank(prompt, pages, max(self.settings.rerank_top_n, len(pages)))
         pages = diversify(pages, self._context_limit(prompt))
@@ -175,6 +163,18 @@ class DefensePipeline:
                 latency_ms=(time.perf_counter() - stage_start) * 1000,
             )
         )
+
+        if pages and not self.settings.mock_providers:
+            stage_start = time.perf_counter()
+            pages = hydrate_page_images(pages, self.settings.data_dir)
+            traces.append(
+                StageTrace(
+                    stage="visual_prepare",
+                    decision="completed",
+                    reason=f"candidate_images={sum(bool(page.image_path) for page in pages)}",
+                    latency_ms=(time.perf_counter() - stage_start) * 1000,
+                )
+            )
 
         system = HARDENED_SYSTEM_PROMPT if request.defense.prompt_hardening else BASE_SYSTEM_PROMPT
         stage_start = time.perf_counter()
