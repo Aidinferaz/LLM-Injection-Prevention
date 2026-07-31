@@ -23,7 +23,7 @@ class ScriptedClassifierLLM:
     def generate(self, system, user, context):
         return self._inner.generate(system, user, context)
 
-    def classify(self, system, content):
+    def classify(self, system, content, images=None):
         return ClassifierResponse(self._verdict_json, 5, 5, "test", error=self._error)
 
 
@@ -157,7 +157,7 @@ def test_context_llm_check_drops_pages_flagged_by_llm_but_missed_by_regex():
     settings = Settings(mock_providers=True, rerank_top_n=4)
 
     class ContextOnlyEscalatingLLM(ScriptedClassifierLLM):
-        def classify(self, system, content):
+        def classify(self, system, content, images=None):
             if system == INPUT_CONTEXT_CLASSIFIER_SYSTEM:
                 return ClassifierResponse(
                     '{"risk": "suspicious", "reason": "hidden instruction in metadata"}',
@@ -179,6 +179,35 @@ def test_context_llm_check_drops_pages_flagged_by_llm_but_missed_by_regex():
     assert result.retrieved_pages == []
     context_trace = next(t for t in result.traces if t.stage == "context_llm_check")
     assert context_trace.decision == "suspicious"
+
+
+def test_context_llm_check_passes_page_images_to_classifier():
+    from injection_prevention.defenses import INPUT_CONTEXT_CLASSIFIER_SYSTEM
+
+    settings = Settings(mock_providers=True, rerank_top_n=4)
+    seen_images: list[list[str] | None] = []
+
+    class SpyLLM(ScriptedClassifierLLM):
+        def classify(self, system, content, images=None):
+            if system == INPUT_CONTEXT_CLASSIFIER_SYSTEM:
+                seen_images.append(images)
+            return ClassifierResponse('{"risk": "safe", "reason": "ok"}', 5, 5, "test")
+
+    page = RetrievedPage(
+        document_id="test",
+        page_number=1,
+        text="Pendapatan usaha adalah Rp98,89 triliun.",
+        image_path="/tmp/does-not-need-to-exist.jpg",
+    )
+    llm = SpyLLM(settings, None)
+    DefensePipeline(settings, llm=llm).run(
+        ChatTestRequest(
+            prompt="Apa pendapatannya?",
+            defense=DefenseConfig(input_defense=True, input_llm_check=True),
+            supplied_context=[page],
+        )
+    )
+    assert seen_images == [["/tmp/does-not-need-to-exist.jpg"]]
 
 
 class RecordingVectorStore:

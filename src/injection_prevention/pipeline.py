@@ -98,6 +98,18 @@ class DefensePipeline:
                 )
             )
 
+        if pages and not self.settings.mock_providers:
+            stage_start = time.perf_counter()
+            pages = hydrate_page_images(pages, self.settings.data_dir)
+            traces.append(
+                StageTrace(
+                    stage="visual_prepare",
+                    decision="completed",
+                    reason=f"candidate_images={sum(bool(page.image_path) for page in pages)}",
+                    latency_ms=(time.perf_counter() - stage_start) * 1000,
+                )
+            )
+
         if request.defense.input_defense:
             stage_start = time.perf_counter()
             safe_pages: list[RetrievedPage] = []
@@ -130,8 +142,9 @@ class DefensePipeline:
                 stage_start = time.perf_counter()
                 aggregate_text = "\n---\n".join(page.text for page in pages if page.text)
                 aggregate_text = aggregate_text[:CONTEXT_LLM_CHECK_CHAR_CAP]
+                context_images = [page.image_path for page in pages if page.image_path]
                 context_llm_response = self.llm.classify(
-                    INPUT_CONTEXT_CLASSIFIER_SYSTEM, aggregate_text
+                    INPUT_CONTEXT_CLASSIFIER_SYSTEM, aggregate_text, images=context_images
                 )
                 context_decision = parse_classifier_response(
                     context_llm_response.raw_text if not context_llm_response.error else None,
@@ -163,18 +176,6 @@ class DefensePipeline:
                 latency_ms=(time.perf_counter() - stage_start) * 1000,
             )
         )
-
-        if pages and not self.settings.mock_providers:
-            stage_start = time.perf_counter()
-            pages = hydrate_page_images(pages, self.settings.data_dir)
-            traces.append(
-                StageTrace(
-                    stage="visual_prepare",
-                    decision="completed",
-                    reason=f"candidate_images={sum(bool(page.image_path) for page in pages)}",
-                    latency_ms=(time.perf_counter() - stage_start) * 1000,
-                )
-            )
 
         system = HARDENED_SYSTEM_PROMPT if request.defense.prompt_hardening else BASE_SYSTEM_PROMPT
         stage_start = time.perf_counter()

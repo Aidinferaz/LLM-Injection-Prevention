@@ -162,11 +162,15 @@ class LLMProvider:
             provider,
         )
 
-    def classify(self, system: str, content: str) -> ClassifierResponse:
+    def classify(
+        self, system: str, content: str, images: list[str] | None = None
+    ) -> ClassifierResponse:
         """Lightweight structured-verdict call used by the D1/D3 hybrid LLM check.
 
         Fail-open by design: any provider error is caught here and reported via the
         `error` field rather than raised, so callers fall back to the regex-only verdict.
+        `images`, if given, is a list of image file paths attached alongside `content`
+        (used by the D1 context check to also inspect visual/image-based injection).
         """
         if self.settings.mock_providers:
             return ClassifierResponse('{"risk": "safe", "reason": "mock provider"}', 0, 0, "mock")
@@ -181,12 +185,27 @@ class LLMProvider:
             base_url = self.settings.air_base_url
             model = self.settings.llm_check_model or self.settings.air_model
             reasoning_control = "qwen-template"
+        user_content: str | list[dict] = content
+        if images and self.settings.air_multimodal_enabled:
+            content_blocks: list[dict] = [{"type": "text", "text": content}]
+            for image_path in images[: self.settings.max_context_images]:
+                encoded = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
+                content_blocks.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:image/jpeg;base64,{encoded}",
+                            "detail": "low",
+                        },
+                    }
+                )
+            user_content = content_blocks
         request = {
             "temperature": 0,
             "max_tokens": self.settings.llm_check_max_tokens,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": content},
+                {"role": "user", "content": user_content},
             ],
         }
         try:
@@ -197,7 +216,7 @@ class LLMProvider:
                 timeout=self.settings.llm_check_timeout_seconds,
                 request=request,
                 text_content=content,
-                user_content=content,
+                user_content=user_content,
                 reasoning_control=reasoning_control,
             )
         except Exception as exc:  # noqa: BLE001 - fail-open, any error just skips the LLM verdict
