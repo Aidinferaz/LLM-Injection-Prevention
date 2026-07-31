@@ -13,6 +13,7 @@ from .defenses import (
     inspect_input,
     inspect_output,
     parse_classifier_response,
+    parse_context_classifier_response,
     sanitize_retrieved_text,
 )
 from .providers import LLMProvider, RerankProvider
@@ -140,20 +141,33 @@ class DefensePipeline:
 
             if request.defense.input_llm_check and llm_check_active and pages:
                 stage_start = time.perf_counter()
-                aggregate_text = "\n---\n".join(page.text for page in pages if page.text)
+                labeled_pages = list(enumerate(pages, start=1))
+                aggregate_text = "\n---\n".join(
+                    f"[PAGE {i}] {page.text}" for i, page in labeled_pages if page.text
+                )
                 aggregate_text = aggregate_text[:CONTEXT_LLM_CHECK_CHAR_CAP]
-                context_images = [page.image_path for page in pages if page.image_path]
+                context_images = [
+                    (i, page.image_path) for i, page in labeled_pages if page.image_path
+                ]
                 context_llm_response = self.llm.classify(
                     INPUT_CONTEXT_CLASSIFIER_SYSTEM, aggregate_text, images=context_images
                 )
-                context_decision = parse_classifier_response(
+                context_decision, offending_pages = parse_context_classifier_response(
                     context_llm_response.raw_text if not context_llm_response.error else None,
                     aggregate_text,
+                    valid_pages={i for i, _ in labeled_pages},
                 )
                 dropped_by_llm = 0
                 if context_decision.level != RiskLevel.SAFE:
-                    dropped_by_llm = len(pages)
-                    pages = []
+                    if offending_pages:
+                        pages = [
+                            page for i, page in labeled_pages if i not in offending_pages
+                        ]
+                    else:
+                        # Localization failed (classifier didn't name specific pages) -
+                        # fail safe by dropping everything, same as the old behavior.
+                        pages = []
+                    dropped_by_llm = len(labeled_pages) - len(pages)
                 traces.append(
                     StageTrace(
                         stage="context_llm_check",

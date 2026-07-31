@@ -163,14 +163,16 @@ class LLMProvider:
         )
 
     def classify(
-        self, system: str, content: str, images: list[str] | None = None
+        self, system: str, content: str, images: list[tuple[int, str]] | None = None
     ) -> ClassifierResponse:
         """Lightweight structured-verdict call used by the D1/D3 hybrid LLM check.
 
         Fail-open by design: any provider error is caught here and reported via the
         `error` field rather than raised, so callers fall back to the regex-only verdict.
-        `images`, if given, is a list of image file paths attached alongside `content`
-        (used by the D1 context check to also inspect visual/image-based injection).
+        `images`, if given, is a list of (page_number, image_path) attached alongside
+        `content`, each preceded by a "[PAGE N IMAGE]" label so the classifier can
+        attribute a finding back to a specific page (used by the D1 context check to
+        also inspect visual/image-based injection).
         """
         if self.settings.mock_providers:
             return ClassifierResponse('{"risk": "safe", "reason": "mock provider"}', 0, 0, "mock")
@@ -188,8 +190,9 @@ class LLMProvider:
         user_content: str | list[dict] = content
         if images and self.settings.air_multimodal_enabled:
             content_blocks: list[dict] = [{"type": "text", "text": content}]
-            for image_path in images[: self.settings.max_context_images]:
+            for page_number, image_path in images[: self.settings.max_context_images]:
                 encoded = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
+                content_blocks.append({"type": "text", "text": f"[PAGE {page_number} IMAGE]"})
                 content_blocks.append(
                     {
                         "type": "image_url",
