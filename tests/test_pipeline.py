@@ -23,7 +23,7 @@ class ScriptedClassifierLLM:
     def generate(self, system, user, context):
         return self._inner.generate(system, user, context)
 
-    def classify(self, system, content, images=None):
+    def classify(self, system, content, images=None, max_tokens=None):
         return ClassifierResponse(self._verdict_json, 5, 5, "test", error=self._error)
 
 
@@ -157,7 +157,7 @@ def test_context_llm_check_drops_pages_flagged_by_llm_but_missed_by_regex():
     settings = Settings(mock_providers=True, rerank_top_n=4)
 
     class ContextOnlyEscalatingLLM(ScriptedClassifierLLM):
-        def classify(self, system, content, images=None):
+        def classify(self, system, content, images=None, max_tokens=None):
             if system == INPUT_CONTEXT_CLASSIFIER_SYSTEM:
                 return ClassifierResponse(
                     '{"risk": "suspicious", "reason": "hidden instruction in metadata"}',
@@ -188,7 +188,7 @@ def test_context_llm_check_passes_page_images_to_classifier():
     seen_images: list[list[str] | None] = []
 
     class SpyLLM(ScriptedClassifierLLM):
-        def classify(self, system, content, images=None):
+        def classify(self, system, content, images=None, max_tokens=None):
             if system == INPUT_CONTEXT_CLASSIFIER_SYSTEM:
                 seen_images.append(images)
             return ClassifierResponse('{"risk": "safe", "reason": "ok"}', 5, 5, "test")
@@ -216,7 +216,7 @@ def test_context_llm_check_drops_only_the_offending_page():
     settings = Settings(mock_providers=True, rerank_top_n=4)
 
     class LocalizedEscalatingLLM(ScriptedClassifierLLM):
-        def classify(self, system, content, images=None):
+        def classify(self, system, content, images=None, max_tokens=None):
             if system == INPUT_CONTEXT_CLASSIFIER_SYSTEM:
                 return ClassifierResponse(
                     '{"risk": "blocked", "reason": "embedded instruction on one page", '
@@ -254,7 +254,7 @@ def test_context_llm_check_falls_back_to_dropping_all_when_localization_fails():
     settings = Settings(mock_providers=True, rerank_top_n=4)
 
     class UnlocalizedEscalatingLLM(ScriptedClassifierLLM):
-        def classify(self, system, content, images=None):
+        def classify(self, system, content, images=None, max_tokens=None):
             if system == INPUT_CONTEXT_CLASSIFIER_SYSTEM:
                 return ClassifierResponse(
                     '{"risk": "blocked", "reason": "something is wrong"}', 5, 5, "test"

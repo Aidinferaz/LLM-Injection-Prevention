@@ -177,7 +177,7 @@ class FlakyLLM:
             raise RuntimeError("boom: simulated unexpected failure")
         return self._inner.generate(system, user, context)
 
-    def classify(self, system, content, images=None):
+    def classify(self, system, content, images=None, max_tokens=None):
         return self._inner.classify(system, content, images)
 
 
@@ -266,7 +266,7 @@ class ScriptedJudgeLLM:
     def generate(self, system, user, context):
         return self._inner.generate(system, user, context)
 
-    def classify(self, system, content, images=None):
+    def classify(self, system, content, images=None, max_tokens=None):
         return self._judge_response
 
 

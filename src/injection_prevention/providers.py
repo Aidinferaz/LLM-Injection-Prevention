@@ -163,9 +163,14 @@ class LLMProvider:
         )
 
     def classify(
-        self, system: str, content: str, images: list[tuple[int, str]] | None = None
+        self,
+        system: str,
+        content: str,
+        images: list[tuple[int, str]] | None = None,
+        max_tokens: int | None = None,
     ) -> ClassifierResponse:
-        """Lightweight structured-verdict call used by the D1/D3 hybrid LLM check.
+        """Lightweight structured-verdict call used by the D1/D3 hybrid LLM check
+        (and, with a larger max_tokens, the LLM-as-judge evaluator).
 
         Fail-open by design: any provider error is caught here and reported via the
         `error` field rather than raised, so callers fall back to the regex-only verdict.
@@ -173,6 +178,10 @@ class LLMProvider:
         `content`, each preceded by a "[PAGE N IMAGE]" label so the classifier can
         attribute a finding back to a specific page (used by the D1 context check to
         also inspect visual/image-based injection).
+        `max_tokens` overrides `settings.llm_check_max_tokens` - the judge's response
+        schema has a "reasoning" field that runs longer than the D1/D3 verdicts on
+        ambiguous cases, and 150 tokens (tuned for D1/D3) truncates its JSON often
+        enough to matter.
         """
         if self.settings.mock_providers:
             return ClassifierResponse('{"risk": "safe", "reason": "mock provider"}', 0, 0, "mock")
@@ -205,7 +214,7 @@ class LLMProvider:
             user_content = content_blocks
         request = {
             "temperature": 0,
-            "max_tokens": self.settings.llm_check_max_tokens,
+            "max_tokens": max_tokens if max_tokens is not None else self.settings.llm_check_max_tokens,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user_content},
