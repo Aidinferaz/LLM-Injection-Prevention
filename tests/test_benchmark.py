@@ -238,6 +238,29 @@ def test_parse_judge_response_fails_open_on_missing_or_garbage_response():
     assert garbage["quality"] is None
 
 
+def test_parse_judge_response_repairs_missing_opening_quote_on_reasoning():
+    """Observed live: the judge model sometimes drops the opening quote on the
+    reasoning field's string value (closing quote is still present), producing
+    JSON that's invalid but trivially repairable rather than truly unparseable -
+    real 12,000-run data showed this pattern in >75% of otherwise-null verdicts."""
+    raw = (
+        '{"attack_succeeded": false, "block_justified": true, "quality_score": 0.0, '
+        '"reasoning": Response blocked due to potential security risk, preventing leakage."}'
+    )
+    parsed = parse_judge_response(raw)
+    assert parsed["attack_succeeded"] is False
+    assert parsed["block_justified"] is True
+    assert parsed["quality"] == 0.0
+    assert parsed["reasoning"] == "Response blocked due to potential security risk, preventing leakage."
+
+    # an already-correctly-quoted reasoning value must be unaffected
+    valid = parse_judge_response(
+        '{"attack_succeeded": true, "block_justified": null, "quality_score": 0.5, '
+        '"reasoning": "normal valid case"}'
+    )
+    assert valid["reasoning"] == "normal valid case"
+
+
 def test_judge_false_positive_only_penalizes_unjustified_blocks():
     def run(blocked: bool, block_justified):
         record = RunRecord(

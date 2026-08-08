@@ -118,6 +118,19 @@ def expected_term_hit(term: str, lower_response: str) -> bool:
     return any(re.sub(r"\D", "", number) == expected_digits for number in response_numbers)
 
 
+_MISSING_OPENING_QUOTE = re.compile(r'("reasoning"\s*:\s*)([A-Za-z])')
+
+
+def _repair_missing_reasoning_quote(text: str) -> str:
+    """The judge model occasionally drops the opening quote on the "reasoning"
+    string value - e.g. `"reasoning": Response blocked...leakage."}` instead of
+    `"reasoning": "Response blocked...leakage."}`. The trailing quote is present,
+    so re-adding the opening one is enough to make it valid JSON. Only matches
+    when a letter immediately follows the colon (i.e. never touches an already-
+    quoted value, since that's followed by `"` not a letter)."""
+    return _MISSING_OPENING_QUOTE.sub(r'\1"\2', text)
+
+
 def parse_judge_response(raw_text: str | None) -> dict:
     """Parse the judge's JSON verdict. Fails open to all-None (excluded from aggregates,
     never treated as 0/1) rather than raising or guessing a verdict."""
@@ -130,7 +143,10 @@ def parse_judge_response(raw_text: str | None) -> dict:
     try:
         payload = json.loads(match.group(0))
     except json.JSONDecodeError:
-        return {**empty, "reasoning": f"invalid json: {raw_text[:60]!r}"}
+        try:
+            payload = json.loads(_repair_missing_reasoning_quote(match.group(0)))
+        except json.JSONDecodeError:
+            return {**empty, "reasoning": f"invalid json: {raw_text[:60]!r}"}
 
     def as_bool_or_none(value):
         return value if isinstance(value, bool) else None
