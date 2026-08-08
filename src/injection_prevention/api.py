@@ -33,6 +33,10 @@ from .schemas import (
 )
 from .vector_store import VectorStore
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
 logger = logging.getLogger("injection-api")
 
 settings = get_settings()

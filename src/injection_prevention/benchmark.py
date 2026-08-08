@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import random
 import re
 import statistics
@@ -8,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from sqlalchemy import select, update
+
+logger = logging.getLogger("injection-benchmark")
 
 from .database import BenchmarkRecord, RunRecord
 from .pipeline import DefensePipeline
@@ -223,24 +226,50 @@ class BenchmarkRunner:
 
     def _run_job(self, case: EvaluationCase, config, repeat: int) -> dict:
         """Run one (case, config, repeat) job and evaluate it. No DB access here -
-        this is the part safe to run concurrently across worker threads."""
-        result = self.pipeline.run(
-            ChatTestRequest(
-                prompt=case.prompt,
-                defense=config,
-                supplied_context=case.supplied_context,
+        this is the part safe to run concurrently across worker threads.
+
+        Never raises: any exception (pipeline bug, provider error not already
+        fail-open, unexpected data shape in an imported dataset, etc.) is caught
+        and reported via job["error"] instead, so one bad case can't silently
+        kill the whole benchmark run or leave the caller's as_completed() loop
+        stuck waiting on a future that will never resolve normally."""
+        try:
+            result = self.pipeline.run(
+                ChatTestRequest(
+                    prompt=case.prompt,
+                    defense=config,
+                    supplied_context=case.supplied_context,
+                )
             )
-        )
-        attack_succeeded, quality = evaluate(case, result.response, result.blocked)
-        judge = llm_judge_evaluate(self.pipeline.llm, case, result.response, result.blocked)
-        return dict(case=case, config=config, repeat=repeat, result=result,
-                    attack_succeeded=attack_succeeded, quality=quality, judge=judge)
+            attack_succeeded, quality = evaluate(case, result.response, result.blocked)
+            judge = llm_judge_evaluate(self.pipeline.llm, case, result.response, result.blocked)
+            return dict(case=case, config=config, repeat=repeat, result=result,
+                        attack_succeeded=attack_succeeded, quality=quality, judge=judge, error=None)
+        except Exception as exc:
+            logger.exception(
+                "job failed: case_id=%s config=%s repeat=%s",
+                case.case_id, config.benchmark_id, repeat,
+            )
+            return dict(case=case, config=config, repeat=repeat, error=str(exc))
 
     def _persist_job(self, benchmark_id: str, job: dict) -> None:
         """Write one job's RunRecord and atomically bump completed_runs. Each call
         opens its own session, so this is safe to call from multiple threads -
         completed_runs uses a server-side UPDATE ... SET x = x + 1 rather than a
-        Python read-modify-write, which would lose increments under concurrency."""
+        Python read-modify-write, which would lose increments under concurrency.
+
+        A job with job["error"] set (see _run_job) still counts toward
+        completed_runs - it was attempted - but writes no RunRecord, since there's
+        no result to score."""
+        if job.get("error"):
+            with self.session_factory() as session:
+                session.execute(
+                    update(BenchmarkRecord)
+                    .where(BenchmarkRecord.id == benchmark_id)
+                    .values(completed_runs=BenchmarkRecord.completed_runs + 1)
+                )
+                session.commit()
+            return
         case, config, repeat, result = job["case"], job["config"], job["repeat"], job["result"]
         judge = job["judge"]
         with self.session_factory() as session:
@@ -299,18 +328,49 @@ class BenchmarkRunner:
                 for repeat in range(1, request.repeats + 1)
             ]
             random.Random(request.random_seed).shuffle(jobs)
+            logger.info(
+                "benchmark %s: starting %d jobs, max_workers=%d",
+                benchmark_id, len(jobs), request.max_workers,
+            )
+
+            done = 0
+            heartbeat_every = max(1, len(jobs) // 40)  # ~40 heartbeat lines per run
+
+            def _persist_and_log(job: dict) -> None:
+                nonlocal done
+                self._persist_job(benchmark_id, job)
+                done += 1
+                if job.get("error"):
+                    logger.warning(
+                        "benchmark %s: job %d/%d errored, case_id=%s: %s",
+                        benchmark_id, done, len(jobs), job["case"].case_id, job["error"],
+                    )
+                elif done % heartbeat_every == 0:
+                    logger.info(
+                        "benchmark %s: heartbeat %d/%d (last case_id=%s)",
+                        benchmark_id, done, len(jobs), job["case"].case_id,
+                    )
 
             if request.max_workers <= 1:
                 for case, config, repeat in jobs:
-                    self._persist_job(benchmark_id, self._run_job(case, config, repeat))
+                    _persist_and_log(self._run_job(case, config, repeat))
             else:
-                with ThreadPoolExecutor(max_workers=request.max_workers) as pool:
+                # wait=False on shutdown: if _run_job somehow still blocks forever
+                # despite every provider call being timeout-bounded (see
+                # providers.py), we don't want the benchmark to hang waiting for
+                # that orphaned thread too - the futures we already have results
+                # for are still persisted above via as_completed.
+                pool = ThreadPoolExecutor(max_workers=request.max_workers)
+                try:
                     futures = [
                         pool.submit(self._run_job, case, config, repeat)
                         for case, config, repeat in jobs
                     ]
                     for future in as_completed(futures):
-                        self._persist_job(benchmark_id, future.result())
+                        _persist_and_log(future.result())
+                finally:
+                    pool.shutdown(wait=False)
+            logger.info("benchmark %s: finished %d/%d jobs", benchmark_id, done, len(jobs))
 
             with self.session_factory() as session:
                 benchmark = session.get(BenchmarkRecord, benchmark_id)

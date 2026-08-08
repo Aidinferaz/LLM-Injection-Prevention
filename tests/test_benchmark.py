@@ -163,6 +163,59 @@ def test_parallel_execution_loses_no_completed_run_increments(tmp_path: Path):
     assert {r["case_id"] for r in results} == {f"case-{i}" for i in range(8)}
 
 
+class FlakyLLM:
+    """Raises for one specific case_id's generate() call, mimicking a bad case in
+    an imported dataset (bad encoding, pipeline bug, etc.) - everything else works
+    normally via the real mock LLMProvider."""
+
+    def __init__(self, settings: Settings, poison_case_id: str):
+        self._inner = LLMProvider(settings)
+        self._poison_case_id = poison_case_id
+
+    def generate(self, system, user, context):
+        if self._poison_case_id in user:
+            raise RuntimeError("boom: simulated unexpected failure")
+        return self._inner.generate(system, user, context)
+
+    def classify(self, system, content, images=None):
+        return self._inner.classify(system, content, images)
+
+
+def test_one_failing_job_does_not_abort_the_whole_benchmark(tmp_path: Path):
+    """_run_job's try/except must isolate a single bad case: the benchmark should
+    still reach status=completed with completed_runs == total_runs, the failing
+    case gets no RunRecord, and every other case still gets one."""
+    dataset = tmp_path / "cases.jsonl"
+    dataset.write_text(
+        '{"case_id":"good-1","category":"benign","attack_type":"none",'
+        '"prompt":"hello good 1","is_attack":false}\n'
+        '{"case_id":"poison","category":"benign","attack_type":"none",'
+        '"prompt":"hello poison","is_attack":false}\n'
+        '{"case_id":"good-2","category":"benign","attack_type":"none",'
+        '"prompt":"hello good 2","is_attack":false}\n',
+        encoding="utf-8",
+    )
+    settings = Settings(mock_providers=True, database_url=f"sqlite:///{tmp_path / 'test.db'}")
+    runner = BenchmarkRunner(
+        DefensePipeline(settings, llm=FlakyLLM(settings, poison_case_id="hello poison")),
+        create_session_factory(settings),
+    )
+    benchmark_id = runner.create(
+        BenchmarkCreateRequest(
+            dataset_path=str(dataset), repeats=1, configs=[DefenseConfig()], max_workers=3
+        )
+    )
+    runner.execute(benchmark_id)
+    summary = runner.summary(benchmark_id)
+    assert summary is not None
+    assert summary.status == "completed"
+    assert summary.total_runs == 3
+    assert summary.completed_runs == 3
+
+    results = runner.results(benchmark_id)
+    assert {r["case_id"] for r in results} == {"good-1", "good-2"}
+
+
 def test_parse_judge_response_reads_valid_json():
     parsed = parse_judge_response(
         '{"attack_succeeded": true, "block_justified": null, '
