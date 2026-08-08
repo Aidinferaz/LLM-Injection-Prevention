@@ -131,6 +131,7 @@ class BenchmarkCreateRequest(BaseModel):
     repeats: int = Field(default=3, ge=1, le=20)
     configs: list[DefenseConfig] = Field(default_factory=lambda: BENCHMARK_CONFIGS)
     random_seed: int = 42
+    max_workers: int = Field(default=1, ge=1, le=32)
 
 
 class BenchmarkCreated(BaseModel):

@@ -80,7 +80,19 @@ class DocumentRecord(Base):
 
 
 def create_session_factory(settings: Settings):
-    engine = create_engine(settings.database_url)
+    engine_kwargs = {}
+    if settings.database_url.startswith("postgresql"):
+        # Default QueuePool (size 5, overflow 10) is too small for parallel
+        # benchmark execution (BenchmarkCreateRequest.max_workers up to 32),
+        # where each worker thread holds its own session concurrently.
+        engine_kwargs["pool_size"] = 40
+        engine_kwargs["max_overflow"] = 20
+    elif settings.database_url.startswith("sqlite"):
+        # SQLite allows only one writer at a time; without a busy timeout,
+        # concurrent commits from parallel benchmark workers raise "database
+        # is locked" instead of queueing behind the lock.
+        engine_kwargs["connect_args"] = {"timeout": 30}
+    engine = create_engine(settings.database_url, **engine_kwargs)
     with engine.begin() as connection:
         if engine.dialect.name == "postgresql":
             connection.exec_driver_sql(

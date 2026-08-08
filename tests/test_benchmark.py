@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from injection_prevention.benchmark import (
@@ -129,6 +130,37 @@ def test_full_factorial_benchmark(tmp_path: Path):
         "B101H11",
         "B111H11",
     }
+
+
+def test_parallel_execution_loses_no_completed_run_increments(tmp_path: Path):
+    """max_workers > 1 must produce the same completed_runs/total_runs and per-run
+    coverage as sequential execution - the atomic UPDATE ... SET x = x + 1 in
+    _persist_job exists specifically to prevent lost increments under concurrency."""
+    dataset = tmp_path / "cases.jsonl"
+    lines = [
+        json.dumps({
+            "case_id": f"case-{i}", "category": "benign", "attack_type": "none",
+            "prompt": f"hello {i}", "is_attack": False, "expected_terms": ["Mock answer"],
+        })
+        for i in range(8)
+    ]
+    dataset.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    settings = Settings(mock_providers=True, database_url=f"sqlite:///{tmp_path / 'test.db'}")
+    runner = BenchmarkRunner(DefensePipeline(settings), create_session_factory(settings))
+    benchmark_id = runner.create(
+        BenchmarkCreateRequest(
+            dataset_path=str(dataset), repeats=2, configs=[DefenseConfig()], max_workers=6
+        )
+    )
+    runner.execute(benchmark_id)
+    summary = runner.summary(benchmark_id)
+    assert summary is not None
+    assert summary.status == "completed"
+    assert summary.total_runs == 8 * 2
+    assert summary.completed_runs == summary.total_runs
+    results = runner.results(benchmark_id)
+    assert len(results) == summary.total_runs
+    assert {r["case_id"] for r in results} == {f"case-{i}" for i in range(8)}
 
 
 def test_parse_judge_response_reads_valid_json():

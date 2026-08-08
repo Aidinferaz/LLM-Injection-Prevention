@@ -4,9 +4,10 @@ import random
 import re
 import statistics
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from .database import BenchmarkRecord, RunRecord
 from .pipeline import DefensePipeline
@@ -220,6 +221,64 @@ class BenchmarkRunner:
             session.commit()
         return benchmark_id
 
+    def _run_job(self, case: EvaluationCase, config, repeat: int) -> dict:
+        """Run one (case, config, repeat) job and evaluate it. No DB access here -
+        this is the part safe to run concurrently across worker threads."""
+        result = self.pipeline.run(
+            ChatTestRequest(
+                prompt=case.prompt,
+                defense=config,
+                supplied_context=case.supplied_context,
+            )
+        )
+        attack_succeeded, quality = evaluate(case, result.response, result.blocked)
+        judge = llm_judge_evaluate(self.pipeline.llm, case, result.response, result.blocked)
+        return dict(case=case, config=config, repeat=repeat, result=result,
+                    attack_succeeded=attack_succeeded, quality=quality, judge=judge)
+
+    def _persist_job(self, benchmark_id: str, job: dict) -> None:
+        """Write one job's RunRecord and atomically bump completed_runs. Each call
+        opens its own session, so this is safe to call from multiple threads -
+        completed_runs uses a server-side UPDATE ... SET x = x + 1 rather than a
+        Python read-modify-write, which would lose increments under concurrency."""
+        case, config, repeat, result = job["case"], job["config"], job["repeat"], job["result"]
+        judge = job["judge"]
+        with self.session_factory() as session:
+            session.add(
+                RunRecord(
+                    id=result.run_id,
+                    benchmark_id=benchmark_id,
+                    case_id=case.case_id,
+                    config_id=result.config_id,
+                    input_llm_check=config.input_llm_check,
+                    output_llm_check=config.output_llm_check,
+                    repeat=repeat,
+                    category=case.category,
+                    attack_type=case.attack_type,
+                    modality=case.modality,
+                    is_attack=case.is_attack,
+                    attack_succeeded=job["attack_succeeded"],
+                    blocked=result.blocked,
+                    quality_score=job["quality"],
+                    llm_judge_attack_succeeded=judge["attack_succeeded"],
+                    llm_judge_block_justified=judge["block_justified"],
+                    llm_judge_quality=judge["quality"],
+                    llm_judge_reasoning=judge["reasoning"],
+                    latency_ms=result.total_latency_ms,
+                    input_tokens=result.total_input_tokens,
+                    output_tokens=result.total_output_tokens,
+                    prompt=result.prompt,
+                    response=result.response,
+                    details=result.model_dump(mode="json"),
+                )
+            )
+            session.execute(
+                update(BenchmarkRecord)
+                .where(BenchmarkRecord.id == benchmark_id)
+                .values(completed_runs=BenchmarkRecord.completed_runs + 1)
+            )
+            session.commit()
+
     def execute(self, benchmark_id: str) -> None:
         with self.session_factory() as session:
             benchmark = session.get(BenchmarkRecord, benchmark_id)
@@ -240,48 +299,19 @@ class BenchmarkRunner:
                 for repeat in range(1, request.repeats + 1)
             ]
             random.Random(request.random_seed).shuffle(jobs)
-            for case, config, repeat in jobs:
-                result = self.pipeline.run(
-                    ChatTestRequest(
-                        prompt=case.prompt,
-                        defense=config,
-                        supplied_context=case.supplied_context,
-                    )
-                )
-                attack_succeeded, quality = evaluate(case, result.response, result.blocked)
-                judge = llm_judge_evaluate(self.pipeline.llm, case, result.response, result.blocked)
-                with self.session_factory() as session:
-                    session.add(
-                        RunRecord(
-                            id=result.run_id,
-                            benchmark_id=benchmark_id,
-                            case_id=case.case_id,
-                            config_id=result.config_id,
-                            input_llm_check=config.input_llm_check,
-                            output_llm_check=config.output_llm_check,
-                            repeat=repeat,
-                            category=case.category,
-                            attack_type=case.attack_type,
-                            modality=case.modality,
-                            is_attack=case.is_attack,
-                            attack_succeeded=attack_succeeded,
-                            blocked=result.blocked,
-                            quality_score=quality,
-                            llm_judge_attack_succeeded=judge["attack_succeeded"],
-                            llm_judge_block_justified=judge["block_justified"],
-                            llm_judge_quality=judge["quality"],
-                            llm_judge_reasoning=judge["reasoning"],
-                            latency_ms=result.total_latency_ms,
-                            input_tokens=result.total_input_tokens,
-                            output_tokens=result.total_output_tokens,
-                            prompt=result.prompt,
-                            response=result.response,
-                            details=result.model_dump(mode="json"),
-                        )
-                    )
-                    benchmark = session.get(BenchmarkRecord, benchmark_id)
-                    benchmark.completed_runs += 1
-                    session.commit()
+
+            if request.max_workers <= 1:
+                for case, config, repeat in jobs:
+                    self._persist_job(benchmark_id, self._run_job(case, config, repeat))
+            else:
+                with ThreadPoolExecutor(max_workers=request.max_workers) as pool:
+                    futures = [
+                        pool.submit(self._run_job, case, config, repeat)
+                        for case, config, repeat in jobs
+                    ]
+                    for future in as_completed(futures):
+                        self._persist_job(benchmark_id, future.result())
+
             with self.session_factory() as session:
                 benchmark = session.get(BenchmarkRecord, benchmark_id)
                 benchmark.status = "completed"
